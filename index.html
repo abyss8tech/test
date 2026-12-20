@@ -2,282 +2,431 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <title>스노우맨 게임</title>
+  <title>SCP: 아폴리온의 왕 (확장판)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
   <style>
-    body { margin: 0; padding: 0; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; background-color: #222; }
-    canvas { display: block; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+    body { margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background-color: #050508; font-family: monospace; }
+    #ui-container { position: absolute; top: 20px; left: 20px; right: 20px; display: flex; justify-content: space-between; color: #a0a0c0; pointer-events: none; }
+    #chat-box { position: absolute; bottom: 20px; left: 20px; width: 350px; height: 160px; background: rgba(10, 10, 15, 0.85); border: 1px solid #448; padding: 10px; color: #fff; display: flex; flex-direction: column; justify-content: flex-end; }
+    #chat-log { height: 125px; overflow-y: scroll; font-size: 12px; margin-bottom: 8px; color: #ccc; }
+    #chat-input-area { display: flex; }
+    #chat-input { flex: 1; background: #000; border: 1px solid #448; color: #fff; padding: 5px; }
+    #send-btn { background: #1a1a3a; color: #fff; border: 1px solid #448; padding: 5px 10px; cursor: pointer; }
+    #controls { position: absolute; bottom: 20px; right: 20px; background: rgba(0,0,0,0.75); padding: 12px; border: 1px solid #224; color: #99b; font-size: 11px; line-height: 1.5; }
+    canvas { display: block; }
+    #warning-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; box-shadow: inset 0 0 100px rgba(255,0,0,0); transition: box-shadow 0.3s; }
   </style>
 </head>
 <body>
+
+  <div id="warning-overlay"></div>
+
+  <div id="ui-container">
+    <div>
+      <div style="font-size: 22px; color: #eef; font-weight: bold; text-shadow: 0 0 10px #5af;">피험자: 오도윤 | 등급: 아폴리온</div>
+      <div id="day-counter" style="font-size: 15px; margin-top: 5px;">DAY: 1</div>
+      <div id="status-text" style="color: #88a; margin-top: 2px;">상태: 격리 시설 내 감금</div>
+    </div>
+    <div style="text-align: right;">
+      <div style="color: #f33; font-weight: bold; letter-spacing: 2px;">[KETER THREAT LEVEL MAX]</div>
+      <div>보안 레벨: <span id="security-level" style="color: #fa5;">Level 5 (Lockdown)</span></div>
+      <div>시설 가동률: <span id="facility-power">100%</span></div>
+    </div>
+  </div>
+
+  <div id="chat-box">
+    <div id="chat-log"></div>
+    <div id="chat-input-area">
+      <input type="text" id="chat-input" placeholder="요원과 대화하기...">
+      <button id="send-btn">전송</button>
+    </div>
+  </div>
+
+  <div id="controls">
+    <strong style="color: #5af;">[현실 조작 커맨드]</strong><br>
+    [1] KILL - 범위 내 개체 소멸<br>
+    [2] SLOW - 시공간 왜곡 (슬로우)<br>
+    [3] CLEAR - 케테르 개체 10체 재배치<br>
+    [4] CAPTURE - 포획 영역 내 부하 영입<br>
+    [8] BLACKOUT - 시설 전력 차단 및 경보<br><br>
+    <strong style="color: #fa5;">[군단 지휘 시스템]</strong><br>
+    [0] 타깃 지정 (무작위 위협 개체)<br>
+    [9] 부하 일제 돌격 및 섬멸
+  </div>
+
   <script>
-    class Armor {
-      constructor(type) {
-        this.type = type; // 'paper' or 'iron'
-        if (type === 'paper') {
-          this.reduction = 1;
-          this.durability = 5;
-          this.color = [200, 200, 200, 150];
-        } else if (type === 'iron') {
-          this.reduction = 2;
-          this.durability = 15;
-          this.color = [100, 100, 120, 180];
-        } else {
-          this.reduction = 0;
-          this.durability = 0;
-        }
-      }
-      absorb(damage) {
-        if (this.durability > 0) {
-          this.durability--;
-          return Math.max(0, damage - this.reduction);
-        }
-        return damage;
-      }
-    }
+    let entities = [];
+    let minions = [];
+    let target = null;
+    let facilityDark = false;
+    let currentDay = 1;
+    let phaseTimer = 0;
+    let walls = [];
+    let dangerPulse = 0;
 
-    class Projectile {
-      constructor(x, y, dx, dy, speed, damage, isWand) {
-        this.x = x;
-        this.y = y;
-        this.dx = dx;
-        this.dy = dy;
-        this.speed = speed;
-        this.damage = damage;
-        this.isWand = isWand;
-        this.life = 60; // 1초 유지
+    class Wall {
+      constructor(x, y, z, w, h, d) {
+        this.pos = createVector(x, y, z);
+        this.w = w;
+        this.h = h;
+        this.d = d;
       }
-      update() {
-        this.x += this.dx * this.speed;
-        this.y += this.dy * this.speed;
-        this.life--;
-      }
-      show() {
+
+      display() {
         push();
+        translate(this.pos.x, this.pos.y, this.pos.z);
         noStroke();
-        if (this.isWand) {
-          fill(0, 255, 255);
-          ellipse(this.x, this.y, 8);
+        if (facilityDark) {
+          fill(30, 10, 10);
         } else {
-          fill(255, 255, 0);
-          rect(this.x, this.y, 15, 5);
+          fill(60, 60, 80);
         }
+        box(this.w, this.h, this.d);
         pop();
       }
     }
 
-    class Weapon {
-      constructor(type) {
-        this.type = type; // 'sword' or 'wand'
-        if (type === 'sword') {
-          this.damage = 2;
-          this.cooldown = 0;
-        } else {
-          this.damage = 1;
-          this.cooldown = 0;
-        }
+    class Entity {
+      constructor(x, y, z, isKeter = false) {
+        this.pos = createVector(x, y, z);
+        this.vel = createVector(0, 0, 0);
+        this.isKeter = isKeter;
+        this.captured = false;
+        this.angle = random(TWO_PI);
+        this.hp = 100;
+        this.maxHp = 100;
+        this.size = isKeter ? 35 : 25;
+        this.distorted = false;
+        this.slowed = false;
+        this.slowTimer = 0;
+        this.state = "HUNTING"; // HUNTING, RETREATING, ORBITING
       }
 
-      attack(player, projectiles) {
-        if (this.cooldown > 0) return;
+      update(playerPos) {
+        let d = p5.Vector.dist(this.pos, playerPos);
+        if (d < 350 && !this.captured) {
+          this.distorted = true;
+          this.pos.lerp(playerPos, 0.015);
+        } else {
+          this.distorted = false;
+        }
 
-        if (this.type === 'sword') {
-          // 전방 3방향 검기
-          projectiles.push(new Projectile(player.x, player.y, 1, 0, 8, this.damage, false));
-          projectiles.push(new Projectile(player.x, player.y, 0.7, 0.7, 8, this.damage, false));
-          projectiles.push(new Projectile(player.x, player.y, 0.7, -0.7, 8, this.damage, false));
-          this.cooldown = 30;
-        } else if (this.type === 'wand') {
-          // 8방향 마법 탄환
-          for (let i = 0; i < 8; i++) {
-            let angle = TWO_PI / 8 * i;
-            projectiles.push(new Projectile(player.x, player.y, cos(angle), sin(angle), 5, this.damage, true));
+        if (this.slowed) {
+          this.slowTimer--;
+          if (this.slowTimer <= 0) this.slowed = false;
+        }
+
+        let speed = this.slowed ? 0.6 : 2.2;
+
+        if (this.captured) {
+          this.state = "ORBITING";
+          this.angle += 0.035;
+          let orbitRadius = 220;
+          this.pos.x = playerPos.x + cos(this.angle) * orbitRadius;
+          this.pos.z = playerPos.z + sin(this.angle) * orbitRadius;
+          this.pos.y = playerPos.y + sin(frameCount * 0.04) * 30;
+        } else if (target && target === this) {
+          this.state = "RETREATING";
+          let away = p5.Vector.sub(this.pos, playerPos).normalize();
+          this.pos.add(away.mult(speed * 1.8));
+          if (d < 400) dangerPulse = 255;
+        } else {
+          this.state = "HUNTING";
+          let dir = p5.Vector.sub(playerPos, this.pos).normalize();
+          this.pos.add(dir.mult(speed));
+          if (d < 200) dangerPulse = max(dangerPulse, 150);
+        }
+
+        for (let w of walls) {
+          if (abs(this.pos.x - w.pos.x) < (w.w/2 + this.size) &&
+              abs(this.pos.z - w.pos.z) < (w.d/2 + this.size)) {
+            let pushOut = p5.Vector.sub(this.pos, w.pos).normalize();
+            this.pos.add(pushOut.mult(speed * 2));
           }
-          this.cooldown = 20;
-        }
-      }
-
-      updateCooldown() {
-        if (this.cooldown > 0) this.cooldown--;
-      }
-    }
-
-    class Snowman {
-      constructor(x, y, isPlayer, type) {
-        this.x = x;
-        this.y = y;
-        this.isPlayer = isPlayer;
-        this.type = type; // 'standard', 'fast', 'heavy', 'caster'
-        this.hp = 10;
-        this.armor = new Armor(isPlayer ? 'iron' : 'paper');
-        this.weapon = new Weapon(isPlayer ? 'wand' : 'sword');
-
-        if (type === 'fast') {
-          this.speed = 4;
-          this.size = 25;
-        } else if (type === 'heavy') {
-          this.speed = 1.5;
-          this.size = 45;
-        } else {
-          this.speed = 2.5;
-          this.size = 35;
         }
 
-        // 궁극기 관련 (플레이어 전용)
-        this.ultReady = true;
-        this.lastUltTime = 0;
+        this.pos.x = constrain(this.pos.x, -550, 550);
+        this.pos.y = constrain(this.pos.y, -300, 300);
+        this.pos.z = constrain(this.pos.z, -550, 550);
       }
 
-      move() {
-        if (this.isPlayer) {
-          let dx = 0, dy = 0;
-          if (keyIsDown(87)) dy -= this.speed; // W
-          if (keyIsDown(83)) dy += this.speed; // S
-          if (keyIsDown(65)) dx -= this.speed; // A
-          if (keyIsDown(68)) dx += this.speed; // D
-          this.x += dx;
-          this.y += dy;
-        } else {
-          // AI 추적
-          let target = player;
-          let angle = atan2(target.y - this.y, target.x - this.x);
-          this.x += cos(angle) * this.speed;
-          this.y += sin(angle) * this.speed;
-        }
-        // 화면 제한
-        this.x = constrain(this.x, this.size, width - this.size);
-        this.y = constrain(this.y, this.size, height - this.size);
-      }
-
-      takeDamage(amount) {
-        let actualDamage = this.armor.absorb(amount);
-        this.hp -= actualDamage;
-      }
-
-      useUltimate() {
-        if (this.isPlayer && this.ultReady) {
-          this.hp = 10;
-          if (this.armor.durability > 0) this.armor.durability += 5;
-          this.ultReady = false;
-          this.lastUltTime = millis();
-        }
-      }
-
-      updateUltCooldown() {
-        if (!this.ultReady && millis() - this.lastUltTime > 10000) {
-          this.ultReady = true;
-        }
-      }
-
-      show() {
+      display() {
         push();
-        stroke(0);
-        strokeWeight(2);
-        // 몸통
-        fill(255);
-        ellipse(this.x, this.y, this.size * 1.5);
-        // 머리
-        ellipse(this.x, this.y - this.size, this.size);
+        translate(this.pos.x, this.pos.y, this.pos.z);
+        noStroke();
 
-        // 갑옷 표시
-        if (this.armor.durability > 0) {
-          noFill();
-          stroke(this.armor.type === 'iron' ? 150 : 220, 200);
-          strokeWeight(4);
-          ellipse(this.x, this.y + 5, this.size * 1.6);
+        if (this.captured) {
+           emissiveMaterial(100, 200, 255);
+           sphere(this.size * 0.7);
+           noFill();
+           stroke(50, 150, 255, 30);
+           sphere(this.size * 1.2);
+        } else if (this.distorted) {
+          emissiveMaterial(255, 0, 150);
+          sphere(this.size + random(-4, 4));
+        } else if (this.isKeter) {
+          fill(150, 0, 20);
+          emissiveMaterial(255, 30, 60);
+          sphere(this.size);
+          push();
+          emissiveMaterial(255, 255, 255);
+          sphere(this.size * 0.3);
+          pop();
+        } else {
+          fill(90, 90, 130);
+          sphere(this.size);
         }
+
+        if (target === this) {
+          noFill();
+          stroke(255, 50, 50);
+          strokeWeight(3);
+          sphere(this.size + 18);
+        }
+
+        if (this.captured) {
+          let hpWidth = 40;
+          let currentHpWidth = (this.hp / this.maxHp) * hpWidth;
+          translate(0, -this.size - 20, 0);
+          fill(200, 0, 0);
+          plane(hpWidth, 4);
+          translate(-(hpWidth - currentHpWidth) / 2, 0, 0.1);
+          fill(0, 255, 0);
+          plane(currentHpWidth, 4);
+        }
+
         pop();
       }
-    }
 
-    let player;
-    let enemies = [];
-    let projectiles = [];
-    let mapType = 'snow'; // 'snow' or 'river'
+      applySlow() {
+        this.slowed = true;
+        this.slowTimer = 350;
+      }
+    }
 
     function setup() {
-      createCanvas(800, 600);
-      player = new Snowman(100, 300, true, 'fast');
+      createCanvas(windowWidth, windowHeight, WEBGL);
+      buildFacility();
+      spawnKeters(10);
+      document.getElementById('send-btn').addEventListener('click', sendMessage);
+      document.getElementById('chat-input').addEventListener('keypress', function (e) {
+        if (e.key === 'Enter') sendMessage();
+      });
+      appendLog("시스템: 실험체 오도윤의 의식이 활성화되었습니다.", "#5af");
+      appendLog("시스템: 아폴리온 격리동 감지. 현실 조작 권한이 부여됩니다.", "#fa5");
+    }
 
-      // 적 스폰
-      for(let i=0; i<3; i++) {
-        enemies.push(new Snowman(random(600, 750), random(100, 500), false, 'heavy'));
+    function buildFacility() {
+      walls.push(new Wall(-300, 0, -300, 60, 200, 300));
+      walls.push(new Wall(300, 0, 300, 60, 200, 300));
+      walls.push(new Wall(0, 0, -400, 300, 200, 60));
+      walls.push(new Wall(0, 0, 400, 300, 200, 60));
+      walls.push(new Wall(-400, 0, 0, 60, 200, 300));
+      walls.push(new Wall(400, 0, 0, 60, 200, 300));
+    }
+
+    function spawnKeters(count) {
+      entities = [];
+      minions = [];
+      for (let i = 0; i < count; i++) {
+        let x = random([-450, 450, -200, 200]);
+        let z = random([-450, 450, -200, 200]);
+        entities.push(new Entity(x, 0, z, true));
       }
     }
 
     function draw() {
-      // 맵 물리 반영
-      if (mapType === 'snow') {
-        background(240, 248, 255);
-        player.speed = 2.5; // 기본 속도
-      } else if (mapType === 'river') {
-        background(135, 206, 235);
-        // 얼어붙은 강 - 미끄러짐 효과
-        player.speed = 4.5;
+      background(facilityDark ? 15 : 5, 3, 8);
+
+      if (dangerPulse > 0) {
+        document.getElementById('warning-overlay').style.boxShadow = `inset 0 0 100px rgba(255,0,0,${dangerPulse/255})`;
+        dangerPulse -= 5;
+      } else {
+        document.getElementById('warning-overlay').style.boxShadow = 'inset 0 0 100px rgba(255,0,0,0)';
       }
 
-      // 플레이어 제어
-      player.move();
-      player.weapon.updateCooldown();
-      player.updateUltCooldown();
-      player.show();
-
-      // UI 표시
-      drawUI();
-
-      // 스페이스바 공격
-      if (keyIsDown(32)) {
-        player.weapon.attack(player, projectiles);
+      if (facilityDark) {
+        ambientLight(80, 0, 0);
+        pointLight(255, 50, 50, 0, -100, 0);
+      } else {
+        ambientLight(40, 45, 60);
+        pointLight(180, 210, 255, 300, -300, 300);
       }
 
-      // E 궁극기
-      if (keyIsDown(69)) {
-        player.useUltimate();
-      }
+      orbitControl();
 
-      // 투사체 업데이트 및 충돌
-      for (let i = projectiles.length - 1; i >= 0; i--) {
-        let p = projectiles[i];
-        p.update();
-        p.show();
+      let playerPos = createVector(0, 0, 0);
 
-        // 적과의 충돌
-        for (let j = enemies.length - 1; j >= 0; j--) {
-          let e = enemies[j];
-          if (dist(p.x, p.y, e.x, e.y) < e.size) {
-            e.takeDamage(p.damage);
-            projectiles.splice(i, 1);
-            if (e.hp <= 0) enemies.splice(j, 1);
-            break;
-          }
-        }
-
-        // 수명 종료
-        if (p.life <= 0) projectiles.splice(i, 1);
-      }
-
-      // 적 업데이트
-      for (let e of enemies) {
-        e.move();
-        e.show();
-      }
-    }
-
-    function drawUI() {
       push();
-      fill(0);
-      textSize(16);
-      text("HP: " + player.hp, 20, 30);
-      text("Armor: " + player.armor.durability, 20, 50);
-      text("Map: " + mapType.toUpperCase() + " (Press M to switch)", 20, 70);
-      text("ULT: " + (player.ultReady ? "READY (Press E)" : "COOLDOWN"), 20, 90);
+      rotateX(HALF_PI);
+      noStroke();
+      fill(20, 22, 30);
+      plane(1500, 1500);
       pop();
+
+      push();
+      rotateX(HALF_PI);
+      translate(0, 0, 1);
+      noFill();
+      stroke(40, 45, 60);
+      strokeWeight(1);
+      for(let i = -600; i <= 600; i+=100) {
+        line(i, -600, i, 600);
+        line(-600, i, 600, i);
+      }
+      pop();
+
+      for (let w of walls) {
+        w.display();
+      }
+
+      push();
+      noFill();
+      stroke(100, 200, 255, 50 + sin(frameCount*0.05)*20);
+      strokeWeight(2);
+      sphere(350);
+      pop();
+
+      push();
+      emissiveMaterial(30, 130, 255);
+      sphere(30);
+      emissiveMaterial(200, 240, 255);
+      sphere(15);
+      pop();
+
+      for (let i = entities.length - 1; i >= 0; i--) {
+        let e = entities[i];
+        e.update(playerPos);
+        e.display();
+
+        if (e.captured) {
+          minions.push(e);
+          entities.splice(i, 1);
+        }
+      }
+
+      for (let m of minions) {
+        m.update(playerPos);
+        m.display();
+      }
+
+      phaseTimer++;
+      if (phaseTimer > 1800) {
+        currentDay++;
+        phaseTimer = 0;
+        document.getElementById('day-counter').innerText = "DAY: " + currentDay;
+        appendLog("시스템: " + currentDay + "일차 돌입. 재단 방어 체계가 재구축됩니다.", "#fa5");
+      }
     }
 
     function keyPressed() {
-      if (key === 'm' || key === 'M') {
-        mapType = (mapType === 'snow') ? 'river' : 'snow';
+      if (key === '1') {
+        let beforeCount = entities.length;
+        entities = entities.filter(e => p5.Vector.dist(createVector(0,0,0), e.pos) > 400);
+        let removed = beforeCount - entities.length;
+        appendLog("현실 조작 [KILL]: " + removed + "체의 비정상 개체가 소멸했습니다.", "#f66");
+      } else if (key === '2') {
+        for (let e of entities) e.applySlow();
+        for (let m of minions) m.applySlow();
+        appendLog("현실 조작 [SLOW]: 격리 구역의 시간이 왜곡됩니다.", "#6af");
+      } else if (key === '3') {
+        spawnKeters(10);
+        target = null;
+        appendLog("현실 조작 [CLEAR]: 케테르 개체 10체가 추가 투입되었습니다.", "#ff6");
+      } else if (key === '4') {
+        let count = 0;
+        for (let e of entities) {
+          if (p5.Vector.dist(createVector(0,0,0), e.pos) < 350) {
+            e.captured = true;
+            count++;
+          }
+        }
+        if(count > 0) {
+          appendLog("현실 조작 [CAPTURE]: " + count + "체의 케테르가 당신의 군단에 귀속되었습니다.", "#6f6");
+        } else {
+          appendLog("알림: 사거리 내에 포획 가능한 개체가 없습니다.", "#888");
+        }
+      } else if (key === '8') {
+        facilityDark = !facilityDark;
+        document.getElementById('facility-power').innerText = facilityDark ? "0% (비상등)" : "100%";
+        document.getElementById('security-level').innerText = facilityDark ? "LEVEL 0 (Breach)" : "Level 5 (Lockdown)";
+        dangerPulse = 255;
+        if(facilityDark) {
+          appendLog("경고: 시설 정전 발생! 모든 격리실 도어 개방.", "#f00");
+          appendLog("시스템: 재단 요원들이 혼란에 빠졌습니다.", "#f66");
+        } else {
+          appendLog("시스템: 백업 발전기가 가동됩니다.", "#6f6");
+        }
+      } else if (key === '0') {
+        if (entities.length > 0) {
+          target = entities[floor(random(entities.length))];
+          appendLog("타깃 고정 완료. [9]번으로 군단 돌격을 명령하십시오.", "#fa5");
+        } else {
+          appendLog("알림: 공격할 타깃이 존재하지 않습니다.", "#888");
+        }
+      } else if (key === '9') {
+        if (target && minions.length > 0) {
+          for (let m of minions) {
+            let force = p5.Vector.sub(target.pos, m.pos).normalize();
+            m.pos.add(force.mult(150 + random(50)));
+          }
+          target.hp -= 35;
+          dangerPulse = 180;
+          appendLog("군단이 타깃에게 맹렬히 돌격합니다!", "#fa5");
+          if (target.hp <= 0) {
+            let idx = entities.indexOf(target);
+            if (idx > -1) entities.splice(idx, 1);
+            appendLog("시스템: 타깃이 군단에 의해 완전히 파괴되었습니다.", "#6f6");
+            target = null;
+          } else {
+            appendLog("타깃 잔여 체력: " + target.hp, "#ff6");
+          }
+        } else if(!target) {
+          appendLog("알림: [0]번 키로 타깃을 먼저 지정하십시오.", "#888");
+        } else {
+          appendLog("알림: 복종 중인 군단이 없습니다. [4]번으로 포획하십시오.", "#888");
+        }
       }
+    }
+
+    function sendMessage() {
+      let input = document.getElementById('chat-input');
+      let msg = input.value;
+      if (msg.trim() === "") return;
+      appendLog("오도윤: " + msg, "#fff");
+      input.value = "";
+
+      setTimeout(() => {
+        let reply = "통신 불가.. 해당 구역의 현실 왜곡이 너무 심합니다.";
+        
+        if (msg.includes("탈출") || msg.includes("나가")) {
+          reply = "요원: 격리 실패를 인정할 수 없다! 사살해서라도 막아라!";
+          dangerPulse = 200;
+        } else if (msg.includes("왕") || msg.includes("지배") || msg.includes("신")) {
+          reply = "연구원: 이 녀석의 등급을 재평가해야 한다.. 이건 단순 아폴리온이 아니야.";
+        } else if (facilityDark) {
+          reply = "기동특무부대: 어둠 속에서 무언가 움직인다! 발포 허가!";
+        } else if (minions.length > 0) {
+          reply = "경비대: 피험자 주변의 변칙 개체들이 방어막을 형성했다! 접근 불가!";
+        } else if (random() > 0.5) {
+          reply = "요원: 오도윤, 재단의 자비는 끝났다. 얌전히 복귀해라.";
+        }
+
+        appendLog(reply, "#aaf");
+      }, 1000);
+    }
+
+    function appendLog(text, color) {
+      let log = document.getElementById('chat-log');
+      let div = document.createElement('div');
+      div.style.color = color;
+      div.innerText = text;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function windowResized() {
+      resizeCanvas(windowWidth, windowHeight);
     }
   </script>
 </body>
