@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>스노우맨 게임</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+  <style>
+    body { margin: 0; padding: 0; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; background-color: #222; }
+    canvas { display: block; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+  </style>
+</head>
+<body>
+  <script>
+    class Armor {
+      constructor(type) {
+        this.type = type; // 'paper' or 'iron'
+        if (type === 'paper') {
+          this.reduction = 1;
+          this.durability = 5;
+          this.color = [200, 200, 200, 150];
+        } else if (type === 'iron') {
+          this.reduction = 2;
+          this.durability = 15;
+          this.color = [100, 100, 120, 180];
+        } else {
+          this.reduction = 0;
+          this.durability = 0;
+        }
+      }
+      absorb(damage) {
+        if (this.durability > 0) {
+          this.durability--;
+          return Math.max(0, damage - this.reduction);
+        }
+        return damage;
+      }
+    }
+
+    class Projectile {
+      constructor(x, y, dx, dy, speed, damage, isWand) {
+        this.x = x;
+        this.y = y;
+        this.dx = dx;
+        this.dy = dy;
+        this.speed = speed;
+        this.damage = damage;
+        this.isWand = isWand;
+        this.life = 60; // 1초 유지
+      }
+      update() {
+        this.x += this.dx * this.speed;
+        this.y += this.dy * this.speed;
+        this.life--;
+      }
+      show() {
+        push();
+        noStroke();
+        if (this.isWand) {
+          fill(0, 255, 255);
+          ellipse(this.x, this.y, 8);
+        } else {
+          fill(255, 255, 0);
+          rect(this.x, this.y, 15, 5);
+        }
+        pop();
+      }
+    }
+
+    class Weapon {
+      constructor(type) {
+        this.type = type; // 'sword' or 'wand'
+        if (type === 'sword') {
+          this.damage = 2;
+          this.cooldown = 0;
+        } else {
+          this.damage = 1;
+          this.cooldown = 0;
+        }
+      }
+
+      attack(player, projectiles) {
+        if (this.cooldown > 0) return;
+
+        if (this.type === 'sword') {
+          // 전방 3방향 검기
+          projectiles.push(new Projectile(player.x, player.y, 1, 0, 8, this.damage, false));
+          projectiles.push(new Projectile(player.x, player.y, 0.7, 0.7, 8, this.damage, false));
+          projectiles.push(new Projectile(player.x, player.y, 0.7, -0.7, 8, this.damage, false));
+          this.cooldown = 30;
+        } else if (this.type === 'wand') {
+          // 8방향 마법 탄환
+          for (let i = 0; i < 8; i++) {
+            let angle = TWO_PI / 8 * i;
+            projectiles.push(new Projectile(player.x, player.y, cos(angle), sin(angle), 5, this.damage, true));
+          }
+          this.cooldown = 20;
+        }
+      }
+
+      updateCooldown() {
+        if (this.cooldown > 0) this.cooldown--;
+      }
+    }
+
+    class Snowman {
+      constructor(x, y, isPlayer, type) {
+        this.x = x;
+        this.y = y;
+        this.isPlayer = isPlayer;
+        this.type = type; // 'standard', 'fast', 'heavy', 'caster'
+        this.hp = 10;
+        this.armor = new Armor(isPlayer ? 'iron' : 'paper');
+        this.weapon = new Weapon(isPlayer ? 'wand' : 'sword');
+
+        if (type === 'fast') {
+          this.speed = 4;
+          this.size = 25;
+        } else if (type === 'heavy') {
+          this.speed = 1.5;
+          this.size = 45;
+        } else {
+          this.speed = 2.5;
+          this.size = 35;
+        }
+
+        // 궁극기 관련 (플레이어 전용)
+        this.ultReady = true;
+        this.lastUltTime = 0;
+      }
+
+      move() {
+        if (this.isPlayer) {
+          let dx = 0, dy = 0;
+          if (keyIsDown(87)) dy -= this.speed; // W
+          if (keyIsDown(83)) dy += this.speed; // S
+          if (keyIsDown(65)) dx -= this.speed; // A
+          if (keyIsDown(68)) dx += this.speed; // D
+          this.x += dx;
+          this.y += dy;
+        } else {
+          // AI 추적
+          let target = player;
+          let angle = atan2(target.y - this.y, target.x - this.x);
+          this.x += cos(angle) * this.speed;
+          this.y += sin(angle) * this.speed;
+        }
+        // 화면 제한
+        this.x = constrain(this.x, this.size, width - this.size);
+        this.y = constrain(this.y, this.size, height - this.size);
+      }
+
+      takeDamage(amount) {
+        let actualDamage = this.armor.absorb(amount);
+        this.hp -= actualDamage;
+      }
+
+      useUltimate() {
+        if (this.isPlayer && this.ultReady) {
+          this.hp = 10;
+          if (this.armor.durability > 0) this.armor.durability += 5;
+          this.ultReady = false;
+          this.lastUltTime = millis();
+        }
+      }
+
+      updateUltCooldown() {
+        if (!this.ultReady && millis() - this.lastUltTime > 10000) {
+          this.ultReady = true;
+        }
+      }
+
+      show() {
+        push();
+        stroke(0);
+        strokeWeight(2);
+        // 몸통
+        fill(255);
+        ellipse(this.x, this.y, this.size * 1.5);
+        // 머리
+        ellipse(this.x, this.y - this.size, this.size);
+
+        // 갑옷 표시
+        if (this.armor.durability > 0) {
+          noFill();
+          stroke(this.armor.type === 'iron' ? 150 : 220, 200);
+          strokeWeight(4);
+          ellipse(this.x, this.y + 5, this.size * 1.6);
+        }
+        pop();
+      }
+    }
+
+    let player;
+    let enemies = [];
+    let projectiles = [];
+    let mapType = 'snow'; // 'snow' or 'river'
+
+    function setup() {
+      createCanvas(800, 600);
+      player = new Snowman(100, 300, true, 'fast');
+
+      // 적 스폰
+      for(let i=0; i<3; i++) {
+        enemies.push(new Snowman(random(600, 750), random(100, 500), false, 'heavy'));
+      }
+    }
+
+    function draw() {
+      // 맵 물리 반영
+      if (mapType === 'snow') {
+        background(240, 248, 255);
+        player.speed = 2.5; // 기본 속도
+      } else if (mapType === 'river') {
+        background(135, 206, 235);
+        // 얼어붙은 강 - 미끄러짐 효과
+        player.speed = 4.5;
+      }
+
+      // 플레이어 제어
+      player.move();
+      player.weapon.updateCooldown();
+      player.updateUltCooldown();
+      player.show();
+
+      // UI 표시
+      drawUI();
+
+      // 스페이스바 공격
+      if (keyIsDown(32)) {
+        player.weapon.attack(player, projectiles);
+      }
+
+      // E 궁극기
+      if (keyIsDown(69)) {
+        player.useUltimate();
+      }
+
+      // 투사체 업데이트 및 충돌
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        let p = projectiles[i];
+        p.update();
+        p.show();
+
+        // 적과의 충돌
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          let e = enemies[j];
+          if (dist(p.x, p.y, e.x, e.y) < e.size) {
+            e.takeDamage(p.damage);
+            projectiles.splice(i, 1);
+            if (e.hp <= 0) enemies.splice(j, 1);
+            break;
+          }
+        }
+
+        // 수명 종료
+        if (p.life <= 0) projectiles.splice(i, 1);
+      }
+
+      // 적 업데이트
+      for (let e of enemies) {
+        e.move();
+        e.show();
+      }
+    }
+
+    function drawUI() {
+      push();
+      fill(0);
+      textSize(16);
+      text("HP: " + player.hp, 20, 30);
+      text("Armor: " + player.armor.durability, 20, 50);
+      text("Map: " + mapType.toUpperCase() + " (Press M to switch)", 20, 70);
+      text("ULT: " + (player.ultReady ? "READY (Press E)" : "COOLDOWN"), 20, 90);
+      pop();
+    }
+
+    function keyPressed() {
+      if (key === 'm' || key === 'M') {
+        mapType = (mapType === 'snow') ? 'river' : 'snow';
+      }
+    }
+  </script>
+</body>
+</html>
